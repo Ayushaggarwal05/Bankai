@@ -141,38 +141,50 @@ class DiagramGenerator:
         ).all()
 
         if diag_type == "er":
-            classes = [sym.name for sym, _ in symbols if sym.type == "class"]
+            raw_classes = [re.sub(r"[^a-zA-Z0-9_]", "", sym.name) for sym, _ in symbols if sym.type == "class"]
+            classes = [c for c in raw_classes if c]
             lines = ["erDiagram"]
             if not classes:
                 lines.append("    WORKSPACE ||--o{ FILE : contains")
                 lines.append("    FILE ||--o{ SYMBOL : declares")
+                lines.append("    SYMBOL ||--o{ METADATA : possesses")
             else:
-                for cls in set(classes[:20]):
-                    clean_cls = re.sub(r"[^a-zA-Z0-9_]", "", cls)
-                    if clean_cls:
-                        lines.append(f"    MODEL ||--o{{ {clean_cls} : defines")
-                        lines.append(f"    {clean_cls} {{")
-                        lines.append("        string id")
-                        lines.append("        string status")
-                        lines.append("    }")
+                unique_classes = list(dict.fromkeys(classes))[:18]
+                # Distribute classes across 3 domain hubs to form a balanced multi-tier grid
+                hubs = ["CoreModel", "SystemContext", "DataSchema"]
+                for idx, cls in enumerate(unique_classes):
+                    hub = hubs[idx % len(hubs)]
+                    lines.append(f"    {hub} ||--o{{ {cls} : includes")
+                    lines.append(f"    {cls} {{")
+                    lines.append("        string id")
+                    lines.append("        string status")
+                    lines.append("    }")
             return "\n".join(lines)
 
         elif diag_type == "api-flow":
             routes = [sym for sym, _ in symbols if sym.type == "route"]
-            lines = ["graph LR", "    Client[\"Frontend Client\"]"]
+            lines = ["graph TD", "    subgraph ClientLayer[\"Client Layer\"]", "        Client[\"Frontend Client UI\"]", "    end"]
             if not routes:
-                lines.append("    Client --> Route1[\"[GET] /api/health\"]")
-                lines.append("    Client --> Route2[\"[POST] /api/chat/stream\"]")
+                lines.append("    subgraph CoreAPI[\"Core API Module\"]")
+                lines.append("        Route1[\"[GET] /api/health\"]")
+                lines.append("        Route2[\"[POST] /api/chat/stream\"]")
+                lines.append("    end")
+                lines.append("    Client --> Route1")
+                lines.append("    Client --> Route2")
             else:
-                for idx, r in enumerate(routes[:20]):
-                    node_id = f"r_{idx}"
-                    method = "API"
-                    if "GET" in r.name.upper(): method = "GET"
-                    elif "POST" in r.name.upper(): method = "POST"
-                    elif "DELETE" in r.name.upper(): method = "DELETE"
-                    
-                    clean_label = r.name.replace('"', '').replace('<', '&lt;').replace('>', '&gt;')
-                    lines.append(f"    Client -->|{method}| {node_id}[\"{clean_label}\"]")
+                grouped = {}
+                for idx, r in enumerate(routes[:18]):
+                    name_upper = r.name.upper()
+                    method = "GET" if "GET" in name_upper else ("POST" if "POST" in name_upper else ("DELETE" if "DELETE" in name_upper else "API"))
+                    grouped.setdefault(method, []).append((f"r_{idx}", r.name))
+
+                for method, items in grouped.items():
+                    lines.append(f"    subgraph Sub_{method}[\"{method} Endpoints\"]")
+                    for node_id, raw_name in items:
+                        clean_label = raw_name.replace('"', '').replace('<', '&lt;').replace('>', '&gt;')
+                        lines.append(f"        {node_id}[\"{clean_label}\"]")
+                    lines.append("    end")
+                    lines.append(f"    Client -->|Route Request| Sub_{method}")
             return "\n".join(lines)
 
         else: # sequence
@@ -239,15 +251,16 @@ class DiagramGenerator:
         target_entities = summary['models'] if summary['models'] else summary['classes']
         prompt = (
             "You are a Mermaid.js diagram generator.\n"
-            "Generate a valid Mermaid Entity-Relationship (ER) diagram (`erDiagram`) for ALL the following codebase data models:\n\n"
+            "Generate a valid Mermaid Entity-Relationship (ER) diagram (`erDiagram`) for the following codebase data models:\n\n"
             f"DATA MODELS & ENTITIES:\n{json.dumps(target_entities, indent=2)}\n\n"
             "REQUIREMENTS:\n"
             "1. Output ONLY valid Mermaid syntax starting with 'erDiagram'.\n"
-            "2. Include ALL model entities provided in the input.\n"
+            "2. Include model entities provided in the input.\n"
             "3. Use compact ER syntax: ENTITY_A ||--o{ ENTITY_B : \"relationship\".\n"
             "4. Ensure entity names contain ONLY plain alphanumeric characters (no spaces, dashes, or dots).\n"
-            "5. Wrap your code inside a ```mermaid ... ``` markdown block.\n"
-            "6. Do NOT include any conversational explanation text before or after the code block."
+            "5. CRITICAL: Organize entity relationships into balanced multi-tier clusters so nodes do not fan out horizontally in a single wide row.\n"
+            "6. Wrap your code inside a ```mermaid ... ``` markdown block.\n"
+            "7. Do NOT include any conversational explanation text before or after the code block."
         )
         markup = self._call_cloud_llm_for_mermaid(prompt, db=db, project_id=project_id, diag_type="er")
         if markup:
@@ -264,16 +277,17 @@ class DiagramGenerator:
         summary = self._get_project_symbols_summary(db, project_id)
         prompt = (
             "You are a Mermaid.js diagram generator.\n"
-            "Generate a detailed Mermaid flowchart diagram (`graph LR`) mapping backend API routes for this project:\n\n"
+            "Generate a detailed Mermaid flowchart diagram (`graph TD`) mapping backend API routes grouped by subgraphs:\n\n"
             f"BACKEND API ROUTES:\n{json.dumps(summary['routes'], indent=2)}\n\n"
             f"CLASSES:\n{json.dumps(summary['classes'], indent=2)}\n\n"
             "STRICT SYNTAX RULES:\n"
-            "1. Output ONLY valid Mermaid syntax starting with 'graph LR'.\n"
-            "2. For arrows with text labels, use EXACT syntax: NodeA[\"Label A\"] -->|POST| NodeB[\"Label B\"].\n"
-            "3. CRITICAL: DO NOT add a trailing '>' inside arrow text labels like '-->|POST|>'. That is invalid syntax.\n"
-            "4. Enclose all node label text inside double quotes.\n"
-            "5. Wrap your code inside a ```mermaid ... ``` markdown block.\n"
-            "6. Do NOT include any conversational text before or after the code block."
+            "1. Output ONLY valid Mermaid syntax starting with 'graph TD'.\n"
+            "2. Group routes into logical module subgraphs (`subgraph ModuleName[\"Module Label\"] ... end`).\n"
+            "3. For arrows with text labels, use EXACT syntax: NodeA[\"Label A\"] -->|POST| NodeB[\"Label B\"].\n"
+            "4. CRITICAL: DO NOT add a trailing '>' inside arrow text labels like '-->|POST|>'. That is invalid syntax.\n"
+            "5. Enclose all node label text inside double quotes.\n"
+            "6. Wrap your code inside a ```mermaid ... ``` markdown block.\n"
+            "7. Do NOT include any conversational text before or after the code block."
         )
         markup = self._call_cloud_llm_for_mermaid(prompt, db=db, project_id=project_id, diag_type="api-flow")
         self._cache[cache_key] = markup
