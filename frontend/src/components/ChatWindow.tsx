@@ -351,7 +351,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ projectId }) => {
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
-  const typewriterTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const typewriterTimerRef = useRef<ReturnType<typeof setInterval> | null>(
+    null,
+  );
 
   const stopTypewriter = () => {
     if (typewriterTimerRef.current) {
@@ -391,7 +393,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ projectId }) => {
           u[u.length - 1] = {
             role: "assistant",
             content:
-              lastMsg.content.replace(/\[EXPLAIN_DONE\]/g, "") + "\n\n⚠️ *[Generation interrupted by user]*",
+              lastMsg.content.replace(/\[EXPLAIN_DONE\]/g, "") +
+              "\n\n⚠️ *[Generation interrupted by user]*",
           };
           return u;
         }
@@ -453,7 +456,10 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ projectId }) => {
         await new Promise<void>((resolve) => {
           const checkDone = setInterval(() => {
             const cleanTarget = targetText.replace(/\[EXPLAIN_DONE\]/g, "");
-            if (currentLength >= cleanTarget.length || !abortControllerRef.current) {
+            if (
+              currentLength >= cleanTarget.length ||
+              !abortControllerRef.current
+            ) {
               clearInterval(checkDone);
               resolve();
             }
@@ -574,53 +580,180 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ projectId }) => {
 
             {/* Center Hero Emblem */}
             <div className="relative flex flex-col items-center justify-center my-auto py-14 text-center select-none animate-fade-in">
-              {/* Dim Green Ambient Radial Light Glow - Expanded Space & Brightness */}
+              {/* Dim Green Ambient Radial Light Glow */}
               <div
-                className="absolute pointer-events-none rounded-full blur-3xl opacity-60"
+                className="absolute pointer-events-none rounded-full blur-3xl opacity-70"
                 style={{
-                  width: 520,
-                  height: 520,
+                  width: 680,
+                  height: 680,
                   background:
-                    "radial-gradient(circle, rgba(77,124,115,0.55) 0%, rgba(45,106,90,0.22) 50%, transparent 80%)",
+                    "radial-gradient(circle, rgba(136,196,158,0.22) 0%, rgba(45,106,90,0.18) 45%, transparent 75%)",
                 }}
               />
 
-              {/* Static Muted Thin Wireframe Cube Vector Node */}
-              <div className="w-28 h-28 flex items-center justify-center mb-4 select-none opacity-85 relative z-10">
+              {/* Glowing Glassmorphic 3D Cube Emblem - Floating with gradient dissolve mask at base */}
+              <div
+                className="w-80 h-80 flex items-center justify-center -mb-24 select-none relative z-0 pointer-events-none transition-all duration-700"
+                style={{
+                  WebkitMaskImage:
+                    "linear-gradient(to bottom, rgba(0,0,0,1) 50%, rgba(0,0,0,0) 90%)",
+                  maskImage:
+                    "linear-gradient(to bottom, rgba(0,0,0,1) 50%, rgba(0,0,0,0) 90%)",
+                }}
+              >
                 <svg
-                  width="110"
-                  height="110"
+                  width="280"
+                  height="280"
                   viewBox="0 0 24 24"
                   fill="none"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
+                  className="filter drop-shadow-[0_0_20px_rgba(136,196,158,0.25)]"
                 >
-                  {/* Outer Muted Hexagon Outline */}
+                  <defs>
+                    {/* Linear Gradients for 3D Facets & Edges */}
+                    <linearGradient
+                      id="hexOutlineGrad"
+                      x1="0"
+                      y1="0"
+                      x2="24"
+                      y2="24"
+                      gradientUnits="userSpaceOnUse"
+                    >
+                      <stop offset="0%" stopColor="#88c49e" stopOpacity="0.6" />
+                      <stop
+                        offset="50%"
+                        stopColor="#2d6a5a"
+                        stopOpacity="0.35"
+                      />
+                      <stop
+                        offset="100%"
+                        stopColor="#142620"
+                        stopOpacity="0.15"
+                      />
+                    </linearGradient>
+
+                    <linearGradient
+                      id="cubeTopGrad"
+                      x1="12"
+                      y1="6.5"
+                      x2="12"
+                      y2="11.7"
+                      gradientUnits="userSpaceOnUse"
+                    >
+                      <stop
+                        offset="0%"
+                        stopColor="#88c49e"
+                        stopOpacity="0.22"
+                      />
+                      <stop
+                        offset="100%"
+                        stopColor="#4d7c73"
+                        stopOpacity="0.08"
+                      />
+                    </linearGradient>
+
+                    <linearGradient
+                      id="cubeLeftGrad"
+                      x1="7.5"
+                      y1="9.1"
+                      x2="12"
+                      y2="16.9"
+                      gradientUnits="userSpaceOnUse"
+                    >
+                      <stop
+                        offset="0%"
+                        stopColor="#4d7c73"
+                        stopOpacity="0.18"
+                      />
+                      <stop
+                        offset="100%"
+                        stopColor="#0e1915"
+                        stopOpacity="0.35"
+                      />
+                    </linearGradient>
+
+                    <linearGradient
+                      id="cubeRightGrad"
+                      x1="16.5"
+                      y1="9.1"
+                      x2="12"
+                      y2="16.9"
+                      gradientUnits="userSpaceOnUse"
+                    >
+                      <stop
+                        offset="0%"
+                        stopColor="#a3d9b8"
+                        stopOpacity="0.15"
+                      />
+                      <stop
+                        offset="100%"
+                        stopColor="#2d6a5a"
+                        stopOpacity="0.25"
+                      />
+                    </linearGradient>
+
+                    <linearGradient
+                      id="strokeNeonGrad"
+                      x1="4"
+                      y1="2"
+                      x2="20"
+                      y2="22"
+                      gradientUnits="userSpaceOnUse"
+                    >
+                      <stop offset="0%" stopColor="#a3d9b8" stopOpacity="0.8" />
+                      <stop
+                        offset="50%"
+                        stopColor="#609c85"
+                        stopOpacity="0.65"
+                      />
+                      <stop
+                        offset="100%"
+                        stopColor="#2d6a5a"
+                        stopOpacity="0.4"
+                      />
+                    </linearGradient>
+                  </defs>
+
+                  {/* Outer Hexagon Background Outline */}
                   <path
                     d="M12 2.5L20 7.1V16.9L12 21.5L4 16.9V7.1L12 2.5Z"
-                    stroke="rgba(45, 106, 90, 0.35)"
-                    strokeWidth="0.5"
+                    stroke="url(#hexOutlineGrad)"
+                    strokeWidth="0.6"
                   />
-                  {/* Inner Isometric 3D Cube (Thin Hairline Strokes) */}
+
+                  {/* Top Facet (Glass Filled) */}
                   <path
                     d="M12 6.5L16.5 9.1L12 11.7L7.5 9.1L12 6.5Z"
-                    stroke="rgba(77, 124, 115, 0.55)"
-                    strokeWidth="0.6"
+                    fill="url(#cubeTopGrad)"
+                    stroke="url(#strokeNeonGrad)"
+                    strokeWidth="0.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
                   />
+
+                  {/* Left Facet (Glass Filled) */}
                   <path
                     d="M7.5 9.1V14.3L12 16.9V11.7L7.5 9.1Z"
-                    stroke="rgba(77, 124, 115, 0.55)"
-                    strokeWidth="0.6"
+                    fill="url(#cubeLeftGrad)"
+                    stroke="url(#strokeNeonGrad)"
+                    strokeWidth="0.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
                   />
+
+                  {/* Right Facet (Glass Filled) */}
                   <path
                     d="M16.5 9.1V14.3L12 16.9V11.7L16.5 9.1Z"
-                    stroke="rgba(77, 124, 115, 0.55)"
-                    strokeWidth="0.6"
+                    fill="url(#cubeRightGrad)"
+                    stroke="url(#strokeNeonGrad)"
+                    strokeWidth="0.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
                   />
                 </svg>
               </div>
 
-              <h1 className="font-heading font-medium text-2xl tracking-tight mb-6 select-none relative z-10">
+              {/* Clean Tagline Typography */}
+              <h1 className="font-heading font-medium text-2xl tracking-tight mb-8 select-none relative z-10">
                 <span className="text-[#607369] font-normal">
                   Your codebase.{" "}
                 </span>
