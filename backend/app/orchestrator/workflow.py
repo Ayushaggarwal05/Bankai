@@ -10,6 +10,7 @@ from app.database.repositories.symbol_repository import SymbolRepository
 from app.agents.project_agent import ProjectAgent
 from app.agents.interview_agent import InterviewAgent
 from app.agents.memory_agent import MemoryAgent
+from app.orchestrator.context_planner import ContextPlanner
 from app.tools.filesystem.read_file import read_workspace_file_content
 from app.tools.project.detect_dependencies import extract_dependencies, extract_dependencies_categorized
 from app.utils.helpers import get_utc_now
@@ -22,10 +23,12 @@ class WorkflowEngine:
         self.file_repo = FileRepository(db)
         self.symbol_repo = SymbolRepository(db)
         
-        # Instantiate Agents
+        # Instantiate Agents & Context Planner
         self.project_agent = ProjectAgent()
         self.interview_agent = InterviewAgent()
         self.memory_agent = MemoryAgent(db)
+        self.context_planner = ContextPlanner(db)
+
 
     def _classify_intent(self, query: str, project_folders: Optional[List[str]] = None) -> Dict[str, str]:
         """Classifies the user query intent (mode) and the learning objective."""
@@ -154,205 +157,10 @@ class WorkflowEngine:
 
             return output_lines
 
-        return "\n".join(render_node(tree))
+    def _retrieve_relevant_code_context(self, project_id: str, project_path: str, query: str, mode: str, objective: str = "project_pitch") -> str:
+        """Dynamically retrieves relevant symbols, file contents, and call chains via ContextPlanner."""
+        return self.context_planner.retrieve_context(project_id, project_path, query, mode, objective)
 
-    def _retrieve_relevant_code_context(self, project_id: str, project_path: str, query: str, mode: str) -> str:
-        """Dynamically retrieves relevant symbols and file contents based on user query keywords."""
-        stop_words = {"how", "is", "the", "file", "working", "does", "what", "can", "you", "tell", "me", "in", "my", "project", "code", "explain", "where", "show"}
-        words = [w.strip("?.,!\"'()[]{}").lower() for w in query.split() if len(w.strip("?.,!\"'()[]{}")) > 2]
-        keywords = [w for w in words if w not in stop_words]
-
-        matched_symbols = []
-        matched_file_snippets = []
-        seen_symbol_ids = set()
-        missing_files = []
-
-        # Get list of all indexed files to verify physical existence
-        all_project_files = self.file_repo.list_by_project(project_id)
-        existing_paths = [f.relative_path.lower() for f in all_project_files]
-
-        # 1. Search symbols and files matching keywords
-        for kw in keywords:
-            is_file_query = kw.endswith((".py", ".ts", ".js", ".json", ".yml", ".yaml", ".md", ".txt")) or kw in {"dockerfile", "docker", "docker-compose"}
-            if is_file_query:
-                # If no matching path exists, report as missing in tool search
-                if not any(kw in p for p in existing_paths):
-                    missing_files.append(kw)
-
-            syms = self.symbol_repo.search_in_project(project_id, search_query=kw, limit=10)
-            for s in syms:
-                if s.id not in seen_symbol_ids:
-                    seen_symbol_ids.add(s.id)
-                    matched_symbols.append(s)
-                    
-            files = self.file_repo.search_by_keyword(project_id, keyword=kw, limit=3)
-            for f in files:
-                try:
-                    content = read_workspace_file_content(project_path, f.relative_path)
-                    snippet = content[:1500] + ("\n... [truncated]" if len(content) > 1500 else "")
-                    matched_file_snippets.append(f"--- File: {f.relative_path} ---\n{snippet}")
-                except Exception:
-                    pass
-
-        # If no specific keyword matches, fallback to top project symbols
-        if not matched_symbols:
-            matched_symbols = self.symbol_repo.search_in_project(project_id, search_query="", limit=15)
-
-        symbols_str = "\n".join([
-            f"- [{s.type.upper()}] {s.name} (defined in {s.file.relative_path.replace('\\\\', '/').replace('\\', '/')}): {s.signature or ''}"
-            if s.file else f"- [{s.type.upper()}] {s.name}: {s.signature or ''}"
-            for s in matched_symbols
-        ]) or "No matching structures found."
-
-        # Get categorized libraries list using dependencies tool
-        frontend_deps = []
-        backend_deps = []
-        try:
-            categorized_deps = extract_dependencies_categorized(project_path)
-            frontend_deps = categorized_deps.get("frontend", [])
-            backend_deps = categorized_deps.get("backend", [])
-        except Exception:
-            pass
-        
-        frontend_deps_str = ", ".join(frontend_deps) if frontend_deps else "None detected."
-        backend_deps_str = ", ".join(backend_deps) if backend_deps else "None detected."
-
-        files_tree_str = ""
-        if mode == "codebase_explore":
-            project_files_paths = [f.relative_path for f in all_project_files]
-            files_tree_str = self._build_visual_tree(project_files_paths)
-
-        # Build index mapping base filenames to their relative path for targeted RAG-on-Demand
-        existing_filenames = {}
-        for f in all_project_files:
-            base = f.relative_path.replace("\\", "/").split("/")[-1]
-            existing_filenames[base.lower()] = f.relative_path
-            # Also map base name without extension
-            if "." in base:
-                existing_filenames[base.split(".")[0].lower()] = f.relative_path
-
-        # Find target files in user query words
-        words_clean = [w.strip("?.,!\"'()[]{}").lower() for w in query.split()]
-        
-        # Build the dynamic files_by_parent mapping dictionary in RAM
-        files_by_parent = {}
-        for f in all_project_files:
-            normalized = f.relative_path.replace("\\", "/").strip("/")
-            parts = normalized.split("/")
-            for i in range(len(parts)):
-                parent = "/".join(parts[:i])
-                child = parts[i]
-                if parent not in files_by_parent:
-                    files_by_parent[parent] = set()
-                if i == len(parts) - 1:
-                    files_by_parent[parent].add(f"📄 {child}")
-                else:
-                    files_by_parent[parent].add(f"📂 {child}/")
-
-        files_by_parent_lower = {k.lower(): v for k, v in files_by_parent.items()}
-
-        # Check if query keywords match any folder paths in the project
-        queried_folders_files = {}
-        for folder_path in files_by_parent.keys():
-            if not folder_path:
-                continue
-            folder_name = folder_path.split("/")[-1].lower()
-            if folder_name in words_clean:
-                # Retrieve only the immediate children of this folder
-                children = sorted(list(files_by_parent_lower.get(folder_path.lower(), set())))
-                
-                # Filter folders and files to apply the 3-file maximum limit
-                folders = [c for c in children if c.startswith("📂")]
-                files = [c for c in children if c.startswith("📄")]
-                max_files_limit = 3
-                if len(files) > max_files_limit:
-                    files = files[:max_files_limit] + [f"... [+{len(files) - max_files_limit} more files]"]
-                
-                queried_folders_files[folder_path] = folders + files
-
-        target_file_contents = []
-        for w in words_clean:
-            if w in existing_filenames:
-                rel_path = existing_filenames[w]
-                try:
-                    content = read_workspace_file_content(project_path, rel_path)
-                    limit_char = 4000
-                    snippet = content[:limit_char] + ("\n... [truncated]" if len(content) > limit_char else "")
-                    target_file_contents.append(f"--- File Code Content: {rel_path} ---\n{snippet}")
-                except Exception as e:
-                    logger.warning(f"Failed to read target file {rel_path}: {e}")
-        
-        # Search for a single README/overview file to read its contents
-        overview_content = ""
-        for f in all_project_files:
-            name_lower = f.relative_path.lower()
-            if "readme" in name_lower or "setup.md" in name_lower or "combinedata" in name_lower:
-                try:
-                    content = read_workspace_file_content(project_path, f.relative_path)
-                    overview_content = f"### Project Overview File ({f.relative_path}):\n{content[:2000]}"
-                    break
-                except Exception:
-                    pass
-
-        context_parts = []
-        if overview_content:
-            context_parts.append(overview_content)
-
-        # 1. Always append Project Root structure cleanly separated
-        root_items = sorted(list(files_by_parent.get("", set())))
-        root_folders = [item for item in root_items if item.startswith("📂")]
-        root_files = [item for item in root_items if item.startswith("📄")]
-
-        # Apply 3-file maximum limit to root files
-        max_root_files_limit = 3
-        if len(root_files) > max_root_files_limit:
-            root_files = root_files[:max_root_files_limit] + [f"... [+{len(root_files) - max_root_files_limit} more files]"]
-
-        root_context = []
-        if root_folders:
-            root_context.append("### Project Root Folders (Directories directly at the workspace root):\n" + "\n".join(root_folders))
-        if root_files:
-            root_context.append("### Project Root Files (Configuration/Data files directly at the workspace root):\n" + "\n".join(root_files))
-        
-        if root_context:
-            context_parts.append("\n\n".join(root_context))
-
-        # 2. Append specific queried folders' contents (if any folder matched the user query)
-        if queried_folders_files:
-            folder_info_parts = []
-            for folder_path, children in queried_folders_files.items():
-                children_list_str = "\n".join(children)
-                folder_info_parts.append(
-                    f"### Files & subdirectories directly inside the queried folder '{folder_path}/':\n"
-                    f"{children_list_str}\n\n"
-                    f"[RAG BOUNDARY NOTE: The contents of any nested subdirectories listed above (folders marked with 📂) are HIDDEN from your current view. Do NOT assume, invent, or guess any file names inside those folders. Only explain their conceptual roles based on the folder name. If the user wants to explore their files, advise them to ask about that specific folder directly.]"
-                )
-            context_parts.append("\n\n".join(folder_info_parts))
-            
-        if mode == "codebase_explore":
-            context_parts.append(
-                f"### Project Directory Structure (Indexed Files):\n{files_tree_str}"
-            )
-
-        context_parts.append(
-            f"### Codebase Tech Stack & Library Segregation:\n"
-            f"- **Frontend Stack Libraries (from package.json)**: {frontend_deps_str}\n"
-            f"- **Backend Stack Libraries (from requirements.txt/go.mod/etc)**: {backend_deps_str}"
-        )
-
-        if missing_files:
-            alerts = [f"- [SEARCH TOOL ALERT]: The file/resource matching '{f}' was searched in the workspace but is NOT present on disk." for f in missing_files]
-            context_parts.append("### TOOL EXECUTION RESULTS:\n" + "\n".join(alerts))
-
-        if matched_file_snippets:
-            context_parts.append("### Relevant File Code Snippets:\n" + "\n\n".join(matched_file_snippets))
-            
-        context_parts.append(f"### Relevant AST Symbols:\n{symbols_str}")
-            
-        if target_file_contents:
-            context_parts.append("### Targeted File Contents (High Priority for explanation):\n" + "\n\n".join(target_file_contents))
-
-        return "\n\n".join(context_parts)
 
     def _format_conversation_history(self, history: Optional[List[Dict[str, str]]]) -> str:
         """Converts incoming frontend message list history to text context for prompt injection."""
@@ -406,7 +214,7 @@ class WorkflowEngine:
         if is_casual:
             symbols_context = ""
         else:
-            symbols_context = self._retrieve_relevant_code_context(project_id, project.path, query, mode)
+            symbols_context = self._retrieve_relevant_code_context(project_id, project.path, query, mode, objective)
 
         # Determine framework and database strings, filtering out "Unknown" and "None" strings
         fw_str = project.framework if (project.framework and project.framework not in {"Unknown", "None"}) else "General Workspace (No specific framework detected)"
@@ -489,7 +297,7 @@ class WorkflowEngine:
         if is_casual:
             symbols_context = ""
         else:
-            symbols_context = self._retrieve_relevant_code_context(project_id, project.path, query, mode)
+            symbols_context = self._retrieve_relevant_code_context(project_id, project.path, query, mode, objective)
 
         # Determine framework and database strings, filtering out "Unknown" and "None" strings
         fw_str = project.framework if (project.framework and project.framework not in {"Unknown", "None"}) else "General Workspace (No specific framework detected)"

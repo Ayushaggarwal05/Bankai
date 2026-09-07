@@ -15,8 +15,8 @@ from app.database.session import SessionLocal, Base, engine
 from app.services.workspace_service import WorkspaceService
 from app.orchestrator.model_router import ModelRouter
 model_router = ModelRouter()
-from app.agents.planner_agent import PlannerAgent
 from app.database.models import Project
+
 
 def run_test():
     print("=== Testing PEIS AI Layer (Phase 3) ===")
